@@ -173,7 +173,7 @@ jobs:
 
       - name: 安装 NSH 并恢复缓存
         if: steps.notes.outputs.skip != 'true'
-        uses: llds66/nsh-workflows/actions/setup@63483ca2b1c76c599dd3256b1d78bed866442182
+        uses: llds66/nsh-workflows/actions/setup@e87bc82ef6611787ee01414b4a4fe7a9ba67f66e
 
       - name: 安装 Inno Setup 6
         if: steps.notes.outputs.skip != 'true'
