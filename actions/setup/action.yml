@@ -6,7 +6,7 @@ runs:
     - uses: native-shell/setup-nsh@v1.0.0
       id: nsh
       with:
-        version: v0.10.1
+        version: v0.11.0
     - id: rust
       shell: pwsh
       run: |

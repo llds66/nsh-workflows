@@ -7,7 +7,7 @@
 - `nsh.json` 包含合法的 `name`、`id`、稳定版 `version`、`updater.github` 和 `updater.publicKey`；Tag 必须为对应的 `vX.Y.Z`。
 - 项目 CI 必须先检出目标 Tag，执行测试，成功后上传包含提交 SHA 的 `tested-commit/sha.txt` artifact；公共工作流会验证该提交与发布 Tag 一致。
 - 保护 Tag 不被移动；手动补发时从默认分支运行，并指定已有 Tag。
-- NSH 固定为 `v0.10.1`；Rust 扩展项目需配置兼容的工具链和锁文件。
+- NSH 固定为 `v0.11.0`；Rust 扩展项目需配置兼容的工具链和锁文件。
 
 ## 项目 CI
 
