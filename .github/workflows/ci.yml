@@ -1,0 +1,29 @@
+name: 检查
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: windows-2025
+    steps:
+      - uses: actions/checkout@v4
+      - name: 运行离线测试
+        run: node --test tests/*.test.cjs
+      - name: 检查发布脚本语法
+        shell: pwsh
+        run: |
+          $content = [IO.File]::ReadAllText((Join-Path $PWD '.github/workflows/release.yml'))
+          $blocks = [regex]::Matches($content, '(?m)^        run: \|\r?\n((?:          .*\r?\n|\r?\n)*)')
+          if ($blocks.Count -eq 0) { throw '未找到发布脚本' }
+          foreach ($block in $blocks) {
+            $errors = $null
+            $script = [regex]::Replace($block.Groups[1].Value, '(?m)^          ', '')
+            [void][System.Management.Automation.Language.Parser]::ParseInput($script, [ref]$null, [ref]$errors)
+            if ($errors.Count) { throw ($errors | Out-String) }
+          }
