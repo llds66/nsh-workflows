@@ -5,7 +5,35 @@ const os = require("node:os");
 const path = require("node:path");
 const { spawnSync, execFileSync } = require("node:child_process");
 
-// 使用隔离的模拟接口验证范围、说明及重试策略。
+// 在真正的发布步骤中验证日历日期与 NSH 支持的版本范围。
+test("发布 Tag 使用合法的 CalVer 日期和正序号", () => {
+  const yaml = fs.readFileSync(".github/workflows/release.yml", "utf8");
+  const blocks = [...yaml.matchAll(/^        run: \|\r?\n((?:          .*\r?\n|\r?\n)*)/gm)].map(
+    (m) => m[1].replace(/^          /gm, ""),
+  );
+  const script = blocks.find((block) => block.includes("发布 Tag 必须是 vYY.MDD.MICRO"));
+  assert.ok(script);
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "nsh-calver-test-"));
+  try {
+    const file = path.join(dir, "calver.ps1");
+    fs.writeFileSync(file, "\ufeff$ErrorActionPreference='Stop'; " + script);
+    const run = (tag) => spawnSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-File", file], {
+      cwd: dir,
+      env: { ...process.env, RELEASE_TAG: tag },
+      encoding: "utf8",
+    });
+    for (const tag of ["v26.1227.1", "v27.101.1", "v27.205.1", "v27.1001.1", "v28.229.1", "v99.1231.1"]) {
+      const result = run(tag);
+      assert.equal(result.status, 0, `${tag}: ${result.stderr}`);
+    }
+    for (const tag of ["v09.101.1", "v27.0101.1", "v27.229.1", "v27.931.1", "v27.1301.1", "v27.101.0", "v27.101.01", "v27.101.-1", "v27.101.18446744073709551616", "v0.1.5"]) {
+      assert.notEqual(run(tag).status, 0, tag);
+    }
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test("说明生成处理首发、后续发布、草稿和重试", () => {
   const yaml = fs.readFileSync(".github/workflows/release.yml", "utf8");
   const blocks = [...yaml.matchAll(/^        run: \|\r?\n((?:          .*\r?\n|\r?\n)*)/gm)].map(
@@ -80,6 +108,17 @@ test("说明生成处理首发、后续发布、草稿和重试", () => {
         notes,
       1,
     );
+    git("tag", "v26.1231.1");
+    git("-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "--allow-empty", "-m", "fix: next year");
+    git("tag", "v27.101.1");
+    for (const [current, fixture, expected] of [
+      ["v26.1231.1", '[{"tag_name":"v0.1.7","draft":false,"prerelease":false}]', "v0.1.7..refs/tags/v26.1231.1"],
+      ["v27.101.1", '[{"tag_name":"v0.1.7","draft":false,"prerelease":false},{"tag_name":"v26.1231.1","draft":false,"prerelease":false}]', "v26.1231.1..refs/tags/v27.101.1"],
+      ["v27.101.1", '[{"tag_name":"v0.1.7","draft":false,"prerelease":false},{"tag_name":"v26.1231.1","draft":true,"prerelease":false},{"tag_name":"v26.1232.1","draft":false,"prerelease":false}]', "v0.1.7..refs/tags/v27.101.1"],
+    ]) {
+      run(setup + `$env:RELEASE_TAG='${current}'; $env:SOURCE_PRIVATE='true'; $env:FIXTURE='[${fixture}]'; ` + notes +
+        `\nif ($range -ne 'refs/tags/${expected}') { throw "wrong range: $range" }`);
+    }
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
@@ -98,21 +137,21 @@ test("草稿发布使用已生成的说明和正确的目标仓库", () => {
     const out = path.join(dir, "out");
     fs.mkdirSync(out);
     for (const name of [
-      "Sample-1.0.0-windows-x86_64-setup.exe",
-      "Sample-1.0.0-windows-x86_64.zip",
+      "Sample-26.1227.1-windows-x86_64-setup.exe",
+      "Sample-26.1227.1-windows-x86_64.zip",
       "latest.json",
       "latest.json.sig",
     ])
       fs.writeFileSync(path.join(out, name), "x");
     fs.writeFileSync(path.join(dir, "release-notes.md"), "notes\n");
-    for (const cross of [false, true]) {
-      const fixture = `[{"draft":true,"tag_name":"v1.0.0","id":42,"assets":[${["Sample-1.0.0-windows-x86_64-setup.exe", "Sample-1.0.0-windows-x86_64.zip", "latest.json", "latest.json.sig"].map((name) => `{"name":"${name}","state":"uploaded","size":1}`).join(",")}]}]`;
+    for (const [cross, resume] of [[false, false], [true, false], [false, true], [true, true]]) {
+      const fixture = `[{"draft":true,"tag_name":"v26.1227.1","id":42,"assets":[${["Sample-26.1227.1-windows-x86_64-setup.exe", "Sample-26.1227.1-windows-x86_64.zip", "latest.json", "latest.json.sig"].map((name) => `{"name":"${name}","state":"uploaded","size":1}`).join(",")}]}]`;
       const script =
-        `$ErrorActionPreference='Stop'; $env:GH_TOKEN='test'; $env:RUNNER_TEMP='${dir.replaceAll("'", "''")}'; $env:OUTPUT_DIR='out'; $env:GITHUB_REPOSITORY='example/source'; $env:RELEASE_REPOSITORY='example/${cross ? "releases" : "source"}'; $env:RELEASE_TAG='v1.0.0'; $env:APP_NAME='Sample'; $env:APP_VERSION='1.0.0'; $env:INSTALLER_NAME='Sample-1.0.0-windows-x86_64-setup.exe'; $env:ARCHIVE_NAME='Sample-1.0.0-windows-x86_64.zip'; $global:calls=0; function gh { $global:LASTEXITCODE=0; if ($args[0] -eq 'release') { return }; if ($args[0] -ne 'api') { throw 'unexpected' }; $a=$args -join ' '; if ($a -match 'releases\\?per_page') { $global:calls++; if ($global:calls -eq 1) { return '[[]]' }; return '[${fixture}]' }; if ($a -match '/git/matching-refs/') { return '[{"ref":"refs/tags/v1.0.0"}]' }; if ($a -match '/branches/') { return '{"commit":{"sha":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}}' }; if ($a -match 'releases/42' -and $a -match 'PATCH') { return }; if ($a -match 'releases/42') { return '{"draft":true,"tag_name":"v1.0.0"}' }; return '{"private":false,"default_branch":"main","size":1}' }; ` +
+        `$ErrorActionPreference='Stop'; $env:GH_TOKEN='test'; $env:RUNNER_TEMP='${dir.replaceAll("'", "''")}'; $env:OUTPUT_DIR='out'; $env:GITHUB_REPOSITORY='example/source'; $env:RELEASE_REPOSITORY='example/${cross ? "releases" : "source"}'; $env:RELEASE_TAG='v26.1227.1'; $env:APP_NAME='Sample'; $env:APP_VERSION='26.1227.1'; $env:INSTALLER_NAME='Sample-26.1227.1-windows-x86_64-setup.exe'; $env:ARCHIVE_NAME='Sample-26.1227.1-windows-x86_64.zip'; $global:calls=0; function gh { $global:LASTEXITCODE=0; if ($args[0] -eq 'release') { return }; if ($args[0] -ne 'api') { throw 'unexpected' }; $a=$args -join ' '; if ($a -match 'releases\\?per_page') { $global:calls++; if ($global:calls -eq 1) { return '${resume ? `[${fixture}]` : "[[]]"}' }; return '[${fixture}]' }; if ($a -match '/git/matching-refs/') { return '[{"ref":"refs/tags/v26.1227.1"}]' }; if ($a -match '/branches/') { return '{"commit":{"sha":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}}' }; if ($a -match 'releases/42' -and $a -match 'PATCH') { return }; if ($a -match 'releases/42') { return '{"draft":true,"tag_name":"v26.1227.1"}' }; return '{"private":false,"default_branch":"main","size":1}' }; ` +
         publish +
-        `\n$p=Get-Content -Raw (Join-Path $env:RUNNER_TEMP 'release-payload.json') | ConvertFrom-Json; if ($p.tag_name -ne 'v1.0.0' -or $p.body -ne "notes\`n" -or $null -ne $p.draft) { throw 'payload invalid' }`;
+        `\n$p=Get-Content -Raw (Join-Path $env:RUNNER_TEMP 'release-payload.json') | ConvertFrom-Json; if ($p.tag_name -ne 'v26.1227.1' -or $p.body -ne "notes\`n" -or $null -ne $p.draft) { throw 'payload invalid' }`;
       const file = path.join(dir, "publish.ps1");
-      const mockGit = `function git { $global:LASTEXITCODE=0; if ($args[0] -eq 'ls-remote') { return "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\`trefs/tags/v1.0.0" }; if ($args[0] -eq 'rev-parse') { return 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa' }; throw 'unexpected git' }; `;
+      const mockGit = `function git { $global:LASTEXITCODE=0; if ($args[0] -eq 'ls-remote') { return "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\`trefs/tags/v26.1227.1" }; if ($args[0] -eq 'rev-parse') { return 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa' }; throw 'unexpected git' }; `;
       fs.writeFileSync(file, "\ufeff" + mockGit + script);
       const result = spawnSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-File", file], {
         cwd: dir,

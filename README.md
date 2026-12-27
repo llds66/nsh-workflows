@@ -4,7 +4,8 @@
 
 ## 接入要求
 
-- `nsh.json` 包含合法的 `name`、`id`、稳定版 `version`、`updater.github` 和 `updater.publicKey`；Tag 必须为对应的 `vX.Y.Z`。
+- `nsh.json` 包含合法的 `name`、`id`、`version`、`updater.github` 和 `updater.publicKey`。应用版本采用 `YY.MDD.MICRO`，例如 `26.1227.1` 或 `27.101.1`；Tag 为对应的 `v26.1227.1` 或 `v27.101.1`。
+- 以 `Asia/Shanghai` 确定日期，年份范围为 2010–2099；月份不补零、日期为两位。每个项目独立编号，当天从 1 开始递增，跨日及跨年重置为 1；内部构建不占号，Draft 和已创建的发布 Tag 均占号。
 - 项目 CI 必须先检出目标 Tag，执行测试，成功后上传包含提交 SHA 的 `tested-commit/sha.txt` artifact；公共工作流会验证该提交与发布 Tag 一致。
 - 保护 Tag 不被移动；手动补发时从默认分支运行，并指定已有 Tag。
 - NSH 固定为 `v0.11.0`；Rust 扩展项目需配置兼容的工具链和锁文件。

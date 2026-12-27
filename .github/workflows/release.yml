@@ -32,7 +32,13 @@ jobs:
       - name: 校验发布 Tag
         shell: pwsh
         run: |
-          if ($env:RELEASE_TAG -cnotmatch '^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$') { throw '发布 Tag 必须是 vX.Y.Z 格式的稳定版本' }
+          if ($env:RELEASE_TAG -cnotmatch '^v([1-9][0-9])\.(1[0-2]|[1-9])([0-9]{2})\.([1-9][0-9]*)$') { throw '发布 Tag 必须是 vYY.MDD.MICRO 格式' }
+          $year = 2000 + [int]$Matches[1]
+          $month = [int]$Matches[2]
+          $day = [int]$Matches[3]
+          $micro = [bigint]::Parse($Matches[4])
+          if ($day -lt 1 -or $day -gt [DateTime]::DaysInMonth($year, $month)) { throw '发布 Tag 的日期无效' }
+          if ($micro -gt [bigint][uint64]::MaxValue) { throw '发布序号超出 NSH 版本解析范围' }
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
@@ -62,7 +68,6 @@ jobs:
           $version = $config.version
           if ($name -cnotmatch '^[A-Za-z0-9][A-Za-z0-9._-]*$' -or $name.EndsWith('.') -or $name -imatch '^(CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(\.|$)') { throw '项目名称必须是安全的 Windows 文件名，仅支持英文字母、数字、点、下划线和连字符' }
           if ([string]::IsNullOrWhiteSpace($config.id)) { throw '缺少应用 ID' }
-          if ($version -cnotmatch '^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$') { throw '版本必须是稳定版 SemVer（X.Y.Z）' }
           if ($env:RELEASE_TAG -cne "v$version") { throw 'Tag 与 nsh.json.version 不一致' }
           $repository = $config.updater.github
           if ($repository -cnotmatch '^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$') { throw '更新仓库无效' }
@@ -98,7 +103,8 @@ jobs:
           $json = gh api "repos/$env:RELEASE_REPOSITORY/releases?per_page=100" --paginate --slurp
           if ($LASTEXITCODE -ne 0) { throw '无法查询已发布的 Release' }
           $pages = ($json -join "`n") | ConvertFrom-Json
-          $existing = @($pages | ForEach-Object { $_ } | Where-Object { $_.tag_name -ceq $env:RELEASE_TAG })
+          $releases = @(foreach ($page in $pages) { foreach ($release in $page) { $release } })
+          $existing = @($releases | Where-Object { $_.tag_name -ceq $env:RELEASE_TAG })
           if (@($existing | Where-Object { -not $_.draft }).Count -gt 0) {
             Write-Host '该 Tag 已正式发布，未修改现有 Release 或资产。'
             'skip=true' | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
@@ -108,16 +114,28 @@ jobs:
           $currentVersion = @($env:RELEASE_TAG.Substring(1).Split('.') | ForEach-Object { [bigint]::Parse($_) })
           $previousTag = $null
           $previousVersion = $null
-          foreach ($release in @($pages | ForEach-Object { $_ })) {
+          $hasPriorCalver = $false
+          foreach ($release in $releases) {
             if ($release.draft -or $release.prerelease) { continue }
             if ($release.tag_name -cnotmatch '^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$') { continue }
             $candidateTag = $release.tag_name
             $candidateVersion = @($candidateTag.Substring(1).Split('.') | ForEach-Object { [bigint]::Parse($_) })
+            # 旧版 SemVer 的主版本小于 10；其他候选必须是有效 CalVer 日期。
+            $isCalver = $candidateVersion[0] -ge 10
+            if ($isCalver) {
+              if ($candidateTag -cnotmatch '^v([1-9][0-9])\.(1[0-2]|[1-9])([0-9]{2})\.([1-9][0-9]*)$') { continue }
+              $candidateYear = 2000 + [int]$Matches[1]
+              $candidateMonth = [int]$Matches[2]
+              $candidateDay = [int]$Matches[3]
+              if ($candidateDay -lt 1 -or $candidateDay -gt [DateTime]::DaysInMonth($candidateYear, $candidateMonth)) { continue }
+              if ($candidateVersion[2] -gt [bigint][uint64]::MaxValue) { continue }
+            }
             $comparison = 0
             for ($i = 0; $i -lt 3; $i++) {
               if ($candidateVersion[$i] -ne $currentVersion[$i]) { $comparison = $candidateVersion[$i].CompareTo($currentVersion[$i]); break }
             }
             if ($comparison -ge 0) { continue }
+            if ($isCalver) { $hasPriorCalver = $true }
             if ($null -ne $previousVersion) {
               $comparison = 0
               for ($i = 0; $i -lt 3; $i++) {
@@ -133,6 +151,7 @@ jobs:
             $previousTag = $candidateTag
             $previousVersion = $candidateVersion
           }
+          if ($hasPriorCalver -and ($null -eq $previousVersion -or $previousVersion[0] -lt 10)) { throw '找不到可从当前 Tag 到达的前一个 CalVer Release' }
 
           # 首次发布读取当前 Tag 的全部历史；其他版本只读取上一个版本之后的提交。
           $range = if ($previousTag) { "refs/tags/$previousTag..refs/tags/$env:RELEASE_TAG" } else { "refs/tags/$env:RELEASE_TAG" }
@@ -266,7 +285,8 @@ jobs:
           $json = gh api "repos/$env:RELEASE_REPOSITORY/releases?per_page=100" --paginate --slurp
           if ($LASTEXITCODE -ne 0) { throw '无法查询已发布的 Release' }
           $pages = ($json -join "`n") | ConvertFrom-Json
-          $existing = @($pages | ForEach-Object { $_ } | Where-Object { $_.tag_name -ceq $env:RELEASE_TAG })
+          $releases = @(foreach ($page in $pages) { foreach ($release in $page) { $release } })
+          $existing = @($releases | Where-Object { $_.tag_name -ceq $env:RELEASE_TAG })
           if (@($existing | Where-Object { -not $_.draft }).Count -gt 0) {
             Write-Host '该 Tag 已正式发布，未修改现有 Release 或资产。'
             exit 0
@@ -327,7 +347,8 @@ jobs:
           $json = gh api "repos/$env:RELEASE_REPOSITORY/releases?per_page=100" --paginate --slurp
           if ($LASTEXITCODE -ne 0) { throw '无法查询草稿 Release' }
           $pages = ($json -join "`n") | ConvertFrom-Json
-          $drafts = @($pages | ForEach-Object { $_ } | Where-Object { $_.draft -and $_.tag_name -ceq $env:GITHUB_REF_NAME })
+          $releases = @(foreach ($page in $pages) { foreach ($release in $page) { $release } })
+          $drafts = @($releases | Where-Object { $_.draft -and $_.tag_name -ceq $env:GITHUB_REF_NAME })
           if ($drafts.Count -ne 1) { throw '无法唯一确定草稿 Release' }
           $release = $drafts[0]
           foreach ($name in $names) {

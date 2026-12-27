@@ -13,7 +13,7 @@ test("验证发布产物和清单签名", () => {
     const { publicKey, privateKey } = generateKeyPairSync("ed25519");
     const pub = publicKey.export({ type: "spki", format: "der" }).subarray(-32).toString("base64");
     const archive = Buffer.from("fixture archive");
-    const filename = "Sample-1.2.3-windows-x86_64.zip";
+    const filename = "Sample-27.101.1-windows-x86_64.zip";
     const out = join(dir, "out");
     mkdirSync(out);
     writeFileSync(
@@ -21,19 +21,19 @@ test("验证发布产物和清单签名", () => {
       JSON.stringify({
         name: "Sample",
         id: "test.sample",
-        version: "1.2.3",
+        version: "27.101.1",
         updater: { publicKey: pub },
       }),
     );
     writeFileSync(join(out, filename), archive);
-    writeFileSync(join(out, "Sample-1.2.3-windows-x86_64-setup.exe"), "installer");
+    writeFileSync(join(out, "Sample-27.101.1-windows-x86_64-setup.exe"), "installer");
     const manifest = Buffer.from(
       JSON.stringify({
         id: "test.sample",
-        version: "1.2.3",
+        version: "27.101.1",
         platforms: {
           "windows-x86_64": {
-            url: `https://github.com/example/releases/releases/download/v1.2.3/${filename}`,
+            url: `https://github.com/example/releases/releases/download/v27.101.1/${filename}`,
             sha256: createHash("sha256").update(archive).digest("hex"),
             size: archive.length,
           },
@@ -51,12 +51,12 @@ test("验证发布产物和清单签名", () => {
     );
     const env = {
       ...process.env,
-      APP_VERSION: "1.2.3",
+      APP_VERSION: "27.101.1",
       RELEASE_REPOSITORY: "example/releases",
-      GITHUB_REF_NAME: "v1.2.3",
+      GITHUB_REF_NAME: "v27.101.1",
       RELEASE_PLATFORM: "windows-x86_64",
       ARCHIVE_NAME: filename,
-      INSTALLER_NAME: "Sample-1.2.3-windows-x86_64-setup.exe",
+      INSTALLER_NAME: "Sample-27.101.1-windows-x86_64-setup.exe",
     };
     const run = () =>
       spawnSync(process.execPath, [resolve("actions/verify-release/verify-release.cjs"), out], {
