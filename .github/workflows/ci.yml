@@ -27,3 +27,56 @@ jobs:
             [void][System.Management.Automation.Language.Parser]::ParseInput($script, [ref]$null, [ref]$errors)
             if ($errors.Count) { throw ($errors | Out-String) }
           }
+
+  windows-installer:
+    runs-on: windows-2025
+    steps:
+      - uses: actions/checkout@v4
+      - uses: native-shell/setup-nsh@v1.0.0
+        with:
+          version: v0.12.0
+      - name: 设置 Runtime
+        shell: pwsh
+        run: |
+          $nshBin = (Get-Command nsh.exe -CommandType Application -ErrorAction Stop).Source
+          $runtime = Join-Path (Split-Path -Parent (Split-Path -Parent $nshBin)) 'runtime'
+          if (-not (Test-Path -LiteralPath (Join-Path $runtime 'windows\nsh-windows-app.exe') -PathType Leaf)) { throw 'Windows runtime not found' }
+          "NSH_RUNTIME=$runtime" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+      - uses: ./actions/package-windows
+        with:
+          project-root: ${{ github.workspace }}/tests/fixture
+      - name: 验证安装器及更新归档
+        shell: pwsh
+        run: |
+          $out = Join-Path $env:GITHUB_WORKSPACE 'tests/fixture/.nsh/out'
+          $script = Get-Content -LiteralPath (Join-Path $out 'Sample.iss') -Raw
+          foreach ($pattern in @('(?m)^\[Languages\]$', '(?m)^DisableDirPage=no$', '(?m)^UsePreviousAppDir=yes$', '(?m)^DefaultDirName=')) {
+            if ([regex]::Matches($script, $pattern).Count -ne 1) { throw "Unexpected installer configuration: $pattern" }
+          }
+          if ($script -notmatch 'compiler:Languages\\ChineseSimplified\.isl') { throw 'Chinese language missing' }
+          foreach ($file in @('Sample-setup.exe', 'Sample-27.101.1-windows-x86_64.zip')) {
+            if (-not (Test-Path -LiteralPath (Join-Path $out $file) -PathType Leaf)) { throw "Missing artifact: $file" }
+          }
+      - name: 验证更新清单签名
+        shell: pwsh
+        working-directory: tests/fixture
+        run: |
+          $key = Join-Path $env:RUNNER_TEMP 'nsh-fixture-key'
+          nsh keygen $key
+          if ($LASTEXITCODE -ne 0) { throw 'Test key generation failed' }
+          $config = Get-Content nsh.json -Raw | ConvertFrom-Json
+          $config.updater.publicKey = (Get-Content "$key.pub" -Raw).Trim()
+          [IO.File]::WriteAllText((Join-Path $PWD 'nsh.json'), ($config | ConvertTo-Json -Depth 30), [Text.UTF8Encoding]::new($false))
+          $out = Join-Path $PWD '.nsh/out'
+          $archive = Join-Path $out 'Sample-27.101.1-windows-x86_64.zip'
+          Copy-Item (Join-Path $out 'Sample-setup.exe') (Join-Path $out 'Sample-27.101.1-windows-x86_64-setup.exe')
+          nsh update-manifest $archive --key "$key.secret" --base-url 'https://github.com/example/releases/releases/download/v27.101.1' -o $out
+          if ($LASTEXITCODE -ne 0) { throw 'Test manifest generation failed' }
+          $env:APP_VERSION = '27.101.1'
+          $env:RELEASE_REPOSITORY = 'example/releases'
+          $env:GITHUB_REF_NAME = 'v27.101.1'
+          $env:RELEASE_PLATFORM = 'windows-x86_64'
+          $env:ARCHIVE_NAME = 'Sample-27.101.1-windows-x86_64.zip'
+          $env:INSTALLER_NAME = 'Sample-27.101.1-windows-x86_64-setup.exe'
+          node ../../actions/verify-release/verify-release.cjs $out
+          if ($LASTEXITCODE -ne 0) { throw 'Test manifest verification failed' }

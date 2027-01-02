@@ -1,0 +1,9 @@
+{
+  "name": "Sample",
+  "id": "org.example.sample",
+  "version": "27.101.1",
+  "updater": {
+    "github": "example/releases",
+    "publicKey": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+  }
+}
