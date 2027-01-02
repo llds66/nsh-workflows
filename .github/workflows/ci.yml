@@ -50,7 +50,7 @@ jobs:
         run: |
           $out = Join-Path $env:GITHUB_WORKSPACE 'tests/fixture/.nsh/out'
           $script = Get-Content -LiteralPath (Join-Path $out 'Sample.iss') -Raw
-          foreach ($pattern in @('(?m)^\[Languages\]$', '(?m)^DisableDirPage=no$', '(?m)^UsePreviousAppDir=yes$', '(?m)^DefaultDirName=')) {
+          foreach ($pattern in @('(?m)^\[Languages\]\r?$', '(?m)^DisableDirPage=no\r?$', '(?m)^UsePreviousAppDir=yes\r?$', '(?m)^DefaultDirName=')) {
             if ([regex]::Matches($script, $pattern).Count -ne 1) { throw "Unexpected installer configuration: $pattern" }
           }
           if ($script -notmatch 'compiler:Languages\\ChineseSimplified\.isl') { throw 'Chinese language missing' }
